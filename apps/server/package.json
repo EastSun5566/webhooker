@@ -1,0 +1,22 @@
+{
+  "name": "@webhooker/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.ts",
+    "build": "tsc --project tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run src"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/ws": "^8.18.1",
+    "@webhooker/contracts": "workspace:*",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.2"
+  }
+}
