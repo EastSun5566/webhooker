@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto'
 import type { CapturedRequest, CreateSessionInput, Session } from '@webhooker/contracts'
 import { MAX_REQUESTS_PER_SESSION, MAX_SESSIONS } from './constants.ts'
 
-export type CreateResult = Readonly<{
+type CreateResult = Readonly<{
   session: Session
   evictedSessionId: string | null
 }>
 
-export type CaptureResult = Readonly<{
+type CaptureResult = Readonly<{
   request: CapturedRequest
   evictedRequestId: string | null
 }>

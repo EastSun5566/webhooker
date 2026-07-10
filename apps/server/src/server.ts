@@ -36,7 +36,7 @@ type AppEnv = {
 type ServerOptions = Readonly<{
   webRoot?: string
   host?: string
-  log?: Pick<Console, 'error' | 'info'>
+  log?: Pick<Console, 'error'>
   heartbeatIntervalMs?: number
 }>
 
@@ -58,7 +58,11 @@ export function createWebhookerServer(options: ServerOptions = {}): WebhookerSer
   let closed = false
 
   webSockets.on('connection', (client) => {
-    registerHeartbeat(client as HeartbeatWebSocket)
+    const heartbeatClient = client as HeartbeatWebSocket
+    heartbeatClient.isAlive = true
+    heartbeatClient.on('pong', () => {
+      heartbeatClient.isAlive = true
+    })
   })
 
   const heartbeat = setInterval(() => {
@@ -432,13 +436,6 @@ function broadcast(clients: Map<string, Set<SessionWebSocket>>, sessionId: strin
       client.send(message)
     }
   }
-}
-
-function registerHeartbeat(client: HeartbeatWebSocket): void {
-  client.isAlive = true
-  client.on('pong', () => {
-    client.isAlive = true
-  })
 }
 
 function registerSessionClient(

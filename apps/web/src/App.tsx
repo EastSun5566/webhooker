@@ -34,8 +34,7 @@ export function App(): React.JSX.Element {
       </a>
       <header className={styles.appHeader}>
         <AppLink to="/" navigate={navigate} className={styles.brand}>
-          <span aria-hidden="true">W</span>
-          Webhooker
+          WEBHOOKER
         </AppLink>
         <p>Temporary webhook inspection, without the machinery.</p>
       </header>

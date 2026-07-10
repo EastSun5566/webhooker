@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { MAX_API_BODY_BYTES, MAX_WEBHOOK_BODY_BYTES } from './constants.ts'
 import { createWebhookerServer, type WebhookerServer } from './server.ts'
 
-const silentLog = { info: () => undefined, error: () => undefined }
+const silentLog = { error: () => undefined }
 
 describe('Webhooker server', () => {
   let app: WebhookerServer

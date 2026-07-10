@@ -131,9 +131,9 @@ export function SessionView({
           session={session}
           webhookUrl={webhookUrl}
           connection={connection}
-          onCopy={() => void copyUrl()}
-          onClear={() => void removeAllRequests()}
-          onDelete={() => void removeSession()}
+          onCopy={copyUrl}
+          onClear={removeAllRequests}
+          onDelete={removeSession}
         />
         <p className={styles.statusMessage} aria-live="polite">
           {actionMessage}

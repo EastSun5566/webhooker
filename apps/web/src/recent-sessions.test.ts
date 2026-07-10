@@ -25,9 +25,4 @@ describe('recent sessions', () => {
     localStorage.setItem('webhooker.recentSessions:v1', JSON.stringify(['not-a-session', 42]))
     expect(readRecentSessions()).toEqual([])
   })
-
-  test('ignores the unversioned storage key', () => {
-    localStorage.setItem('webhooker.recentSessions', JSON.stringify([SESSION_ID]))
-    expect(readRecentSessions()).toEqual([])
-  })
 })

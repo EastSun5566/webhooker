@@ -43,16 +43,6 @@
   text-decoration: none;
 }
 
-.brand span {
-  display: grid;
-  place-items: center;
-  inline-size: 2rem;
-  block-size: 2rem;
-  border-radius: 0.55rem;
-  background: var(--color-action);
-  color: var(--color-brand-text);
-}
-
 .home {
   display: grid;
   grid-template-columns: minmax(0, 44rem) minmax(14rem, 22rem);
@@ -617,6 +607,9 @@
   .secondaryButton,
   .dangerButton,
   .requestList a {
-    transition: background-color 120ms ease, border-color 120ms ease, translate 120ms ease;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      translate 120ms ease;
   }
 }

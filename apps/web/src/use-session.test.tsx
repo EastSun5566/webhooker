@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, test, vi } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { useSession } from './use-session.ts'
 
 const SESSION_ID = '11111111-2222-4333-8444-555555555555'
@@ -14,11 +14,9 @@ const session = {
 class FakeWebSocket {
   static instances: Array<FakeWebSocket> = []
 
-  readonly url: string
   readonly #listeners = new Map<string, Set<EventListenerOrEventListenerObject>>()
 
-  constructor(url: string | URL) {
-    this.url = String(url)
+  constructor(_url: string | URL) {
     FakeWebSocket.instances.push(this)
   }
 
@@ -43,6 +41,16 @@ class FakeWebSocket {
   }
 }
 
+function currentSocket(): FakeWebSocket {
+  const socket = FakeWebSocket.instances[0]
+
+  if (!socket) {
+    throw new Error('Expected a WebSocket instance')
+  }
+
+  return socket
+}
+
 function Probe({ onMissing }: Readonly<{ onMissing: (sessionId: string) => void }>): React.JSX.Element {
   const state = useSession(SESSION_ID, onMissing)
 
@@ -55,7 +63,7 @@ function Probe({ onMissing }: Readonly<{ onMissing: (sessionId: string) => void 
 }
 
 describe('useSession', () => {
-  test('applies live events and reconnects after a close', async () => {
+  beforeEach(() => {
     FakeWebSocket.instances = []
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket)
     vi.stubGlobal(
@@ -64,14 +72,12 @@ describe('useSession', () => {
         new Response(JSON.stringify(session), { status: 200, headers: { 'Content-Type': 'application/json' } }),
       ),
     )
+  })
 
+  test('applies live events and reconnects after a close', async () => {
     render(<Probe onMissing={() => undefined} />)
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
-    const socket = FakeWebSocket.instances[0]
-
-    if (!socket) {
-      throw new Error('Expected a WebSocket instance')
-    }
+    const socket = currentSocket()
 
     act(() => socket.emit('open', new Event('open')))
     expect(screen.getByTestId('connection')).toHaveTextContent('connected')
@@ -107,23 +113,11 @@ describe('useSession', () => {
   })
 
   test('reports a session deleted event as missing', async () => {
-    FakeWebSocket.instances = []
     const onMissing = vi.fn<(sessionId: string) => void>()
-    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket)
-    vi.stubGlobal(
-      'fetch',
-      vi.fn<typeof fetch>().mockResolvedValue(
-        new Response(JSON.stringify(session), { status: 200, headers: { 'Content-Type': 'application/json' } }),
-      ),
-    )
 
     render(<Probe onMissing={onMissing} />)
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
-    const socket = FakeWebSocket.instances[0]
-
-    if (!socket) {
-      throw new Error('Expected a WebSocket instance')
-    }
+    const socket = currentSocket()
 
     act(() =>
       socket.emit('message', new MessageEvent('message', { data: JSON.stringify({ type: 'session.deleted' }) })),

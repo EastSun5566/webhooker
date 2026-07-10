@@ -53,7 +53,7 @@ export function CreateSessionForm({ onCreated }: Readonly<{ onCreated: (session:
   }
 
   return (
-    <form className={styles.createForm} onSubmit={(event) => void submit(event)} aria-describedby={`${formId}-hint`}>
+    <form className={styles.createForm} onSubmit={submit} aria-describedby={`${formId}-hint`}>
       <div>
         <p className={styles.eyebrow}>New endpoint</p>
         <h1>Catch the next webhook.</h1>
