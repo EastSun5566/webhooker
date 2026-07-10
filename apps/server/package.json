@@ -10,6 +10,8 @@
     "test": "vitest run src"
   },
   "dependencies": {
+    "@hono/node-server": "^2.0.8",
+    "hono": "^4.12.28",
     "ws": "^8.18.3"
   },
   "devDependencies": {

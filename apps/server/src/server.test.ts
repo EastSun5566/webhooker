@@ -1,13 +1,13 @@
 import { once } from 'node:events'
 import { mkdtemp, writeFile } from 'node:fs/promises'
+import { request as requestHttp } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CreateSessionInput, Session, SessionEvent } from '@webhooker/contracts'
 import WebSocket from 'ws'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
-import { MAX_WEBHOOK_BODY_BYTES } from './constants.ts'
-import { createWebhookerServer } from './server.ts'
-import type { WebhookerServer } from './server.ts'
+import { MAX_API_BODY_BYTES, MAX_WEBHOOK_BODY_BYTES } from './constants.ts'
+import { createWebhookerServer, type WebhookerServer } from './server.ts'
 
 const silentLog = { info: () => undefined, error: () => undefined }
 
@@ -17,7 +17,7 @@ describe('Webhooker server', () => {
 
   beforeEach(async () => {
     app = createWebhookerServer({
-      webRoot: join(tmpdir(), 'webhooker-missing-web'),
+      webRoot: await mkdtemp(join(tmpdir(), 'webhooker-empty-web-')),
       host: '127.0.0.1',
       log: silentLog,
     })
@@ -70,6 +70,27 @@ describe('Webhooker server', () => {
     })
   })
 
+  test('preserves encoded paths, queries, and duplicate raw headers', async () => {
+    const session = await createSession(baseUrl)
+    await sendRawRequest(`${baseUrl}/hook/${session.id}/orders%2Fpending?source=a%2Fb`, [
+      'X-Sequence',
+      'first',
+      'X-Other',
+      'middle',
+      'X-Sequence',
+      'last',
+    ])
+
+    const stored = (await (await fetch(`${baseUrl}/api/sessions/${session.id}`)).json()) as Session
+    const captured = stored.requests[0]
+
+    expect(captured?.path).toBe('/orders%2Fpending?source=a%2Fb')
+    expect(captured?.headers.filter((header) => header.name.toLowerCase() === 'x-sequence')).toEqual([
+      { name: 'X-Sequence', value: 'first' },
+      { name: 'X-Sequence', value: 'last' },
+    ])
+  })
+
   test.each([
     {
       name: 'status below range',
@@ -95,6 +116,24 @@ describe('Webhooker server', () => {
 
     expect(response.status).toBe(400)
     await expect(response.json()).resolves.toEqual({ error })
+  })
+
+  test('rejects malformed and oversized API request bodies', async () => {
+    const malformed = await fetch(`${baseUrl}/api/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{',
+    })
+    const oversized = await fetch(`${baseUrl}/api/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: Buffer.alloc(MAX_API_BODY_BYTES + 1),
+    })
+
+    expect(malformed.status).toBe(400)
+    await expect(malformed.json()).resolves.toEqual({ error: 'Request body must be valid JSON' })
+    expect(oversized.status).toBe(413)
+    await expect(oversized.json()).resolves.toEqual({ error: 'API request body is too large' })
   })
 
   test('rejects an oversized webhook without storing it', async () => {
@@ -170,17 +209,79 @@ describe('Webhooker server', () => {
     expect((await fetch(`${baseUrl}/api/sessions/${session.id}`)).status).toBe(404)
   })
 
+  test('rejects invalid WebSocket upgrades', async () => {
+    const socket = new WebSocket(baseUrl.replace('http:', 'ws:') + '/api/sessions/not-a-session/events')
+    const unexpectedResponse = once(socket, 'unexpected-response')
+    const [, response] = await unexpectedResponse
+
+    expect(response.statusCode).toBe(404)
+    response.resume()
+  })
+
+  test('terminates WebSocket clients that do not answer heartbeat pings', async () => {
+    await app.close()
+    app = createWebhookerServer({
+      webRoot: await mkdtemp(join(tmpdir(), 'webhooker-empty-web-')),
+      host: '127.0.0.1',
+      log: silentLog,
+      heartbeatIntervalMs: 20,
+    })
+    const port = await app.listen(0)
+    baseUrl = `http://127.0.0.1:${port}`
+
+    const session = await createSession(baseUrl)
+    const socket = new WebSocket(baseUrl.replace('http:', 'ws:') + `/api/sessions/${session.id}/events`, {
+      autoPong: false,
+    })
+    await once(socket, 'open')
+    const [code] = await once(socket, 'close')
+
+    expect(code).toBe(1006)
+  })
+
+  test('closes WebSocket clients during server shutdown', async () => {
+    const session = await createSession(baseUrl)
+    const socket = new WebSocket(baseUrl.replace('http:', 'ws:') + `/api/sessions/${session.id}/events`)
+    await once(socket, 'open')
+    const closed = once(socket, 'close')
+
+    await app.close()
+    const [code, reason] = await closed
+
+    expect(code).toBe(1001)
+    expect(reason.toString()).toBe('Server shutting down')
+  })
+
   test('serves the SPA only for app routes', async () => {
     const webRoot = await mkdtemp(join(tmpdir(), 'webhooker-web-'))
     await writeFile(join(webRoot, 'index.html'), '<!doctype html><title>Webhooker</title>')
+    await writeFile(join(webRoot, 'app.css'), 'body { color: green; }')
     await app.close()
     app = createWebhookerServer({ webRoot, host: '127.0.0.1', log: silentLog })
     const port = await app.listen(0)
     baseUrl = `http://127.0.0.1:${port}`
 
-    expect(await (await fetch(`${baseUrl}/s/example`)).text()).toContain('<title>Webhooker</title>')
-    expect((await fetch(`${baseUrl}/api/missing`)).status).toBe(404)
-    expect((await fetch(`${baseUrl}/hook/missing`)).status).toBe(404)
+    const appRoute = await fetch(`${baseUrl}/s/example/request-id`)
+    const asset = await fetch(`${baseUrl}/app.css`)
+    const incompleteAppRoute = await fetch(`${baseUrl}/s`)
+    const missingApi = await fetch(`${baseUrl}/api/missing`)
+    const missingHook = await fetch(`${baseUrl}/hook/missing`)
+
+    expect(await appRoute.text()).toContain('<title>Webhooker</title>')
+    expect(asset.headers.get('content-type')).toContain('text/css')
+    expect(await asset.text()).toBe('body { color: green; }')
+    expect(incompleteAppRoute.status).toBe(404)
+    expect(missingApi.status).toBe(404)
+    await expect(missingApi.json()).resolves.toEqual({ error: 'Not found' })
+    expect(missingHook.status).toBe(404)
+    await expect(missingHook.json()).resolves.toEqual({ error: 'Not found' })
+  })
+
+  test('returns 503 when the SPA build is unavailable', async () => {
+    const response = await fetch(baseUrl)
+
+    expect(response.status).toBe(503)
+    await expect(response.json()).resolves.toEqual({ error: 'Web app is not built' })
   })
 })
 
@@ -197,4 +298,23 @@ async function createSession(
   expect(response.status).toBe(201)
 
   return (await response.json()) as Session
+}
+
+function sendRawRequest(url: string, headers: Array<string>): Promise<void> {
+  return new Promise((resolveRequest, rejectRequest) => {
+    const request = requestHttp(url, { method: 'POST', headers: ['Host', new URL(url).host, ...headers] }, (response) => {
+      response.on('error', rejectRequest)
+      response.on('end', () => {
+        if (response.statusCode === 200) {
+          resolveRequest()
+          return
+        }
+
+        rejectRequest(new Error(`Raw request returned ${response.statusCode ?? 'an unknown status'}`))
+      })
+      response.resume()
+    })
+    request.on('error', rejectRequest)
+    request.end()
+  })
 }

@@ -1,11 +1,14 @@
 import { once } from 'node:events'
-import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { createServer, validateHeaderName, validateHeaderValue } from 'node:http'
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import { dirname, extname, resolve, sep } from 'node:path'
+import { validateHeaderName, validateHeaderValue, type Server } from 'node:http'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { CreateSessionInput, Header, SessionEvent } from '@webhooker/contracts'
+import { serve, upgradeWebSocket, type HttpBindings, type WebSocketLike } from '@hono/node-server'
+import { serveStatic } from '@hono/node-server/serve-static'
+import type { CreateSessionInput, Header, Session, SessionEvent } from '@webhooker/contracts'
+import { Hono, type Context, type MiddlewareHandler } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { HTTPException } from 'hono/http-exception'
+import type { WSContext } from 'hono/ws'
 import WebSocket, { WebSocketServer } from 'ws'
 import {
   HEARTBEAT_INTERVAL_MS,
@@ -19,30 +22,22 @@ import {
 } from './constants.ts'
 import { SessionStore } from './store.ts'
 
-const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
-const SESSION_PATTERN = new RegExp(`^/api/sessions/(${UUID_PATTERN})$`)
-const REQUESTS_PATTERN = new RegExp(`^/api/sessions/(${UUID_PATTERN})/requests$`)
-const REQUEST_PATTERN = new RegExp(`^/api/sessions/(${UUID_PATTERN})/requests/(${UUID_PATTERN})$`)
-const EVENTS_PATTERN = new RegExp(`^/api/sessions/(${UUID_PATTERN})/events$`)
-const WEBHOOK_PATTERN = new RegExp(`^/hook/(${UUID_PATTERN})(?:/(.*))?$`)
-
-const MIME_TYPES: Readonly<Record<string, string>> = {
-  '.css': 'text/css; charset=utf-8',
-  '.html': 'text/html; charset=utf-8',
-  '.ico': 'image/x-icon',
-  '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.txt': 'text/plain; charset=utf-8',
-  '.webmanifest': 'application/manifest+json',
-}
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 type HeartbeatWebSocket = WebSocket & { isAlive: boolean }
+type SessionWebSocket = WSContext<WebSocketLike>
+type AppEnv = {
+  Bindings: HttpBindings
+  Variables: {
+    session: Session
+  }
+}
 
 type ServerOptions = Readonly<{
   webRoot?: string
   host?: string
   log?: Pick<Console, 'error' | 'info'>
+  heartbeatIntervalMs?: number
 }>
 
 export type WebhookerServer = Readonly<{
@@ -51,53 +46,19 @@ export type WebhookerServer = Readonly<{
   close(): Promise<void>
 }>
 
-class HttpError extends Error {
-  readonly status: number
-
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
 export function createWebhookerServer(options: ServerOptions = {}): WebhookerServer {
   const store = new SessionStore()
   const log = options.log ?? console
   const host = options.host ?? '0.0.0.0'
   const webRoot = options.webRoot ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../web/dist')
-  const clients = new Map<string, Set<HeartbeatWebSocket>>()
+  const clients = new Map<string, Set<SessionWebSocket>>()
   const webSockets = new WebSocketServer({ noServer: true, perMessageDeflate: false })
-  const server = createServer((request, response) => {
-    handleRequest(request, response, store, clients, webRoot).catch((error: unknown) => {
-      if (response.headersSent) {
-        response.destroy(error instanceof Error ? error : undefined)
-        return
-      }
+  const app = createApp(store, clients, webRoot, log)
+  let server: Server | undefined
+  let closed = false
 
-      if (error instanceof HttpError) {
-        writeJson(response, error.status, { error: error.message })
-        return
-      }
-
-      log.error(error)
-      writeJson(response, 500, { error: 'Internal server error' })
-    })
-  })
-
-  server.on('upgrade', (request, socket, head) => {
-    const pathname = getUrl(request).pathname
-    const match = EVENTS_PATTERN.exec(pathname)
-    const sessionId = match?.[1]
-
-    if (!sessionId || !store.get(sessionId)) {
-      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
-      socket.destroy()
-      return
-    }
-
-    webSockets.handleUpgrade(request, socket, head, (webSocket) => {
-      registerWebSocket(webSocket as HeartbeatWebSocket, sessionId, clients, log)
-    })
+  webSockets.on('connection', (client) => {
+    registerHeartbeat(client as HeartbeatWebSocket)
   })
 
   const heartbeat = setInterval(() => {
@@ -110,13 +71,13 @@ export function createWebhookerServer(options: ServerOptions = {}): WebhookerSer
       client.isAlive = false
       client.ping()
     }
-  }, HEARTBEAT_INTERVAL_MS)
+  }, options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS)
   heartbeat.unref()
 
   return {
     store,
     async listen(port = 5566): Promise<number> {
-      server.listen(port, host)
+      server = serve({ fetch: app.fetch, hostname: host, port, websocket: { server: webSockets } }) as Server
       await once(server, 'listening')
       const address = server.address()
 
@@ -127,6 +88,11 @@ export function createWebhookerServer(options: ServerOptions = {}): WebhookerSer
       return address.port
     },
     async close(): Promise<void> {
+      if (closed) {
+        return
+      }
+
+      closed = true
       clearInterval(heartbeat)
 
       for (const client of webSockets.clients) {
@@ -138,38 +104,55 @@ export function createWebhookerServer(options: ServerOptions = {}): WebhookerSer
           client.terminate()
         }
 
-        server.closeAllConnections()
+        server?.closeAllConnections()
       }, SHUTDOWN_TIMEOUT_MS)
       forceClose.unref()
 
-      if (server.listening) {
+      if (server?.listening) {
         server.close()
         await once(server, 'close')
+      } else {
+        webSockets.close()
       }
 
       clearTimeout(forceClose)
-      webSockets.close()
     },
   }
 }
 
-async function handleRequest(
-  request: IncomingMessage,
-  response: ServerResponse,
+function createApp(
   store: SessionStore,
-  clients: Map<string, Set<HeartbeatWebSocket>>,
+  clients: Map<string, Set<SessionWebSocket>>,
   webRoot: string,
-): Promise<void> {
-  const method = request.method ?? 'GET'
-  const url = getUrl(request)
+  log: Pick<Console, 'error'>,
+): Hono<AppEnv> {
+  const app = new Hono<AppEnv>()
+  const apiBodyLimit = bodyLimit({
+    maxSize: MAX_API_BODY_BYTES,
+    onError: (context) => context.json({ error: 'API request body is too large' }, 413),
+  })
+  const webhookBodyLimit = bodyLimit({
+    maxSize: MAX_WEBHOOK_BODY_BYTES,
+    onError: (context) => context.json({ error: 'Webhook body is too large' }, 413),
+  })
 
-  if (url.pathname === '/healthz' && (method === 'GET' || method === 'HEAD')) {
-    writeText(response, 200, method === 'HEAD' ? '' : 'OK')
-    return
-  }
+  app.onError((error, context) => {
+    if (error instanceof HTTPException) {
+      return context.json({ error: error.message }, error.status)
+    }
 
-  if (url.pathname === '/api/sessions' && method === 'POST') {
-    const input = validateCreateSessionInput(await readJson(request))
+    log.error(error)
+    return context.json({ error: 'Internal server error' }, 500)
+  })
+  app.notFound((context) => context.json({ error: 'Not found' }, 404))
+
+  app.on(['GET', 'HEAD'], '/healthz', (context) => {
+    const body = context.req.method === 'HEAD' ? null : 'OK'
+    return new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+  })
+
+  app.post('/api/sessions', apiBodyLimit, async (context) => {
+    const input = validateCreateSessionInput(await readJson(context))
     const result = store.create(input)
 
     if (result.evictedSessionId) {
@@ -177,166 +160,230 @@ async function handleRequest(
       closeSessionClients(clients, result.evictedSessionId)
     }
 
-    writeJson(response, 201, result.session)
-    return
-  }
+    return context.json(result.session, 201)
+  })
 
-  const sessionMatch = SESSION_PATTERN.exec(url.pathname)
+  app.get('/api/sessions/:sessionId', (context) => {
+    const session = getSession(context, store)
+    return context.json(session)
+  })
 
-  if (sessionMatch?.[1]) {
-    const sessionId = sessionMatch[1]
-    const session = store.get(sessionId)
+  app.delete('/api/sessions/:sessionId', (context) => {
+    const sessionId = getSessionId(context)
 
-    if (!session) {
-      throw new HttpError(404, 'Session not found')
+    if (!store.get(sessionId)) {
+      throw notFound('Session not found')
     }
 
-    if (method === 'GET') {
-      writeJson(response, 200, session)
-      return
-    }
+    store.delete(sessionId)
+    broadcast(clients, sessionId, { type: 'session.deleted' })
+    closeSessionClients(clients, sessionId)
+    return context.body(null, 204)
+  })
 
-    if (method === 'DELETE') {
-      store.delete(sessionId)
-      broadcast(clients, sessionId, { type: 'session.deleted' })
-      closeSessionClients(clients, sessionId)
-      writeEmpty(response, 204)
-      return
-    }
-  }
-
-  const requestsMatch = REQUESTS_PATTERN.exec(url.pathname)
-
-  if (requestsMatch?.[1] && method === 'DELETE') {
-    const sessionId = requestsMatch[1]
+  app.delete('/api/sessions/:sessionId/requests', (context) => {
+    const sessionId = getSessionId(context)
 
     if (!store.clearRequests(sessionId)) {
-      throw new HttpError(404, 'Session not found')
+      throw notFound('Session not found')
     }
 
     broadcast(clients, sessionId, { type: 'requests.cleared' })
-    writeEmpty(response, 204)
-    return
-  }
+    return context.body(null, 204)
+  })
 
-  const requestMatch = REQUEST_PATTERN.exec(url.pathname)
-
-  if (requestMatch?.[1] && requestMatch[2] && method === 'DELETE') {
-    const [sessionId, requestId] = [requestMatch[1], requestMatch[2]]
+  app.delete('/api/sessions/:sessionId/requests/:requestId', (context) => {
+    const sessionId = getSessionId(context)
+    const requestId = getRequestId(context)
 
     if (!store.get(sessionId)) {
-      throw new HttpError(404, 'Session not found')
+      throw notFound('Session not found')
     }
 
     if (!store.deleteRequest(sessionId, requestId)) {
-      throw new HttpError(404, 'Request not found')
+      throw notFound('Request not found')
     }
 
     broadcast(clients, sessionId, { type: 'request.deleted', requestId })
-    writeEmpty(response, 204)
-    return
-  }
-
-  const webhookMatch = WEBHOOK_PATTERN.exec(url.pathname)
-
-  if (webhookMatch?.[1]) {
-    await handleWebhook(request, response, url, webhookMatch[1], webhookMatch[2] ?? '', store, clients)
-    return
-  }
-
-  if (url.pathname.startsWith('/api/') || url.pathname === '/api' || url.pathname.startsWith('/hook/')) {
-    throw new HttpError(404, 'Not found')
-  }
-
-  await serveWeb(response, method, url.pathname, webRoot)
-}
-
-async function handleWebhook(
-  incoming: IncomingMessage,
-  response: ServerResponse,
-  url: URL,
-  sessionId: string,
-  subpath: string,
-  store: SessionStore,
-  clients: Map<string, Set<HeartbeatWebSocket>>,
-): Promise<void> {
-  const session = store.get(sessionId)
-
-  if (!session) {
-    throw new HttpError(404, 'Session not found')
-  }
-
-  const body = await readBody(incoming, MAX_WEBHOOK_BODY_BYTES)
-
-  if (!body) {
-    throw new HttpError(413, 'Webhook body is too large')
-  }
-
-  const captured = store.capture(sessionId, {
-    method: incoming.method ?? 'GET',
-    path: `/${subpath}${url.search}`,
-    headers: rawHeaders(incoming),
-    bodyBase64: body.toString('base64'),
-    size: body.byteLength,
-    remoteAddress: incoming.socket.remoteAddress ?? 'unknown',
+    return context.body(null, 204)
   })
 
-  if (!captured) {
-    throw new HttpError(404, 'Session not found')
+  app.get(
+    '/api/sessions/:sessionId/events',
+    async (context, next) => {
+      if (context.req.header('upgrade')?.toLowerCase() !== 'websocket') {
+        throw notFound('Not found')
+      }
+
+      const sessionId = getSessionId(context)
+
+      if (!store.get(sessionId)) {
+        throw notFound('Session not found')
+      }
+
+      await next()
+    },
+    upgradeWebSocket(
+      (context) => {
+        const sessionId = getSessionId(context)
+
+        return {
+          onOpen: (_event, client) => {
+            registerSessionClient(client, sessionId, clients)
+          },
+          onClose: (_event, client) => {
+            removeSessionClient(client, sessionId, clients)
+          },
+          onError: (event) => {
+            log.error('error' in event ? event.error : event)
+          },
+        }
+      },
+      { onError: (error) => log.error(error) },
+    ),
+  )
+
+  const requireWebhookSession: MiddlewareHandler<AppEnv> = async (context, next) => {
+    context.set('session', getSession(context, store))
+    await next()
+  }
+  const handleWebhook = createWebhookHandler(store, clients)
+
+  app.all('/hook/:sessionId', requireWebhookSession, webhookBodyLimit, handleWebhook)
+  app.all('/hook/:sessionId/*', requireWebhookSession, webhookBodyLimit, handleWebhook)
+
+  app.all('/api', genericNotFound)
+  app.all('/api/*', genericNotFound)
+  app.all('/hook', genericNotFound)
+  app.all('/hook/*', genericNotFound)
+
+  const serveSpa = serveStatic<AppEnv>({ root: webRoot, path: 'index.html' })
+  const appUnavailable = (): never => {
+    throw new HTTPException(503, { message: 'Web app is not built' })
   }
 
-  if (captured.evictedRequestId) {
-    broadcast(clients, sessionId, { type: 'request.deleted', requestId: captured.evictedRequestId })
+  app.all('/s', genericNotFound)
+  app.on(['GET', 'HEAD'], '/', validateStaticPath, serveSpa, appUnavailable)
+  app.on(['GET', 'HEAD'], '/s/*', validateStaticPath, serveSpa, appUnavailable)
+  app.on(['GET', 'HEAD'], '*', validateStaticPath, serveStatic<AppEnv>({ root: webRoot }))
+
+  return app
+}
+
+function createWebhookHandler(
+  store: SessionStore,
+  clients: Map<string, Set<SessionWebSocket>>,
+): MiddlewareHandler<AppEnv> {
+  return async (context) => {
+    const sessionId = getSessionId(context)
+    const session = context.get('session')
+    const incoming = context.env.incoming
+    const body = Buffer.from(await context.req.arrayBuffer())
+    const url = new URL(context.req.url)
+    const hookPath = `/hook/${sessionId}`
+    const relativePath = url.pathname.slice(hookPath.length) || '/'
+    const captured = store.capture(sessionId, {
+      method: context.req.method,
+      path: `${relativePath}${url.search}`,
+      headers: rawHeaders(incoming.rawHeaders),
+      bodyBase64: body.toString('base64'),
+      size: body.byteLength,
+      remoteAddress: incoming.socket.remoteAddress ?? 'unknown',
+    })
+
+    if (!captured) {
+      throw notFound('Session not found')
+    }
+
+    if (captured.evictedRequestId) {
+      broadcast(clients, sessionId, { type: 'request.deleted', requestId: captured.evictedRequestId })
+    }
+
+    broadcast(clients, sessionId, { type: 'request.created', request: captured.request })
+
+    const headers = new Headers()
+
+    for (const header of session.response.headers) {
+      headers.append(header.name, header.value)
+    }
+
+    headers.set('Access-Control-Allow-Origin', '*')
+    headers.set('Access-Control-Allow-Methods', '*')
+    headers.set('Access-Control-Allow-Headers', '*')
+    headers.set('X-Webhooker-Request-Id', captured.request.id)
+
+    if (session.response.delayMs > 0) {
+      await delay(session.response.delayMs, incoming)
+    }
+
+    const hasBody = context.req.method !== 'HEAD' && session.response.status !== 204 && session.response.status !== 304
+    return new Response(hasBody ? session.response.body : null, { status: session.response.status, headers })
+  }
+}
+
+function getSession(context: Context<AppEnv>, store: SessionStore): Session {
+  const session = store.get(getSessionId(context))
+
+  if (!session) {
+    throw notFound('Session not found')
   }
 
-  broadcast(clients, sessionId, { type: 'request.created', request: captured.request })
+  return session
+}
 
-  for (const header of session.response.headers) {
-    response.appendHeader(header.name, header.value)
+function getSessionId(context: Context<AppEnv>): string {
+  return getUuidParam(context, 'sessionId')
+}
+
+function getRequestId(context: Context<AppEnv>): string {
+  return getUuidParam(context, 'requestId')
+}
+
+function getUuidParam(context: Context<AppEnv>, name: string): string {
+  const value = context.req.param(name)
+
+  if (!value || !UUID_PATTERN.test(value)) {
+    throw notFound('Not found')
   }
 
-  response.setHeader('Access-Control-Allow-Origin', '*')
-  response.setHeader('Access-Control-Allow-Methods', '*')
-  response.setHeader('Access-Control-Allow-Headers', '*')
-  response.setHeader('X-Webhooker-Request-Id', captured.request.id)
+  return value
+}
 
-  if (session.response.delayMs > 0) {
-    await delay(session.response.delayMs, incoming)
+async function readJson(context: Context<AppEnv>): Promise<unknown> {
+  try {
+    return (await context.req.json()) as unknown
+  } catch {
+    throw new HTTPException(400, { message: 'Request body must be valid JSON' })
   }
-
-  response.statusCode = session.response.status
-
-  if (incoming.method === 'HEAD' || session.response.status === 204 || session.response.status === 304) {
-    response.end()
-    return
-  }
-
-  response.end(session.response.body)
 }
 
 function validateCreateSessionInput(value: unknown): CreateSessionInput {
   if (!isObject(value)) {
-    throw new HttpError(400, 'Request body must be a JSON object')
+    throw new HTTPException(400, { message: 'Request body must be a JSON object' })
   }
 
   const { status, headers, body, delayMs } = value
 
   if (!Number.isInteger(status) || (status as number) < 200 || (status as number) > 599) {
-    throw new HttpError(400, 'Status must be an integer between 200 and 599')
+    throw new HTTPException(400, { message: 'Status must be an integer between 200 and 599' })
   }
 
   if (!Array.isArray(headers) || headers.length > MAX_RESPONSE_HEADERS) {
-    throw new HttpError(400, `Headers must be an array with at most ${MAX_RESPONSE_HEADERS} entries`)
+    throw new HTTPException(400, {
+      message: `Headers must be an array with at most ${MAX_RESPONSE_HEADERS} entries`,
+    })
   }
 
   const validatedHeaders = headers.map(validateHeader)
 
   if (typeof body !== 'string' || Buffer.byteLength(body) > MAX_RESPONSE_BODY_BYTES) {
-    throw new HttpError(400, `Response body must be at most ${MAX_RESPONSE_BODY_BYTES} UTF-8 bytes`)
+    throw new HTTPException(400, {
+      message: `Response body must be at most ${MAX_RESPONSE_BODY_BYTES} UTF-8 bytes`,
+    })
   }
 
   if (!Number.isInteger(delayMs) || (delayMs as number) < 0 || (delayMs as number) > MAX_RESPONSE_DELAY_MS) {
-    throw new HttpError(400, `Delay must be an integer between 0 and ${MAX_RESPONSE_DELAY_MS}`)
+    throw new HTTPException(400, { message: `Delay must be an integer between 0 and ${MAX_RESPONSE_DELAY_MS}` })
   }
 
   return { status: status as number, headers: validatedHeaders, body, delayMs: delayMs as number }
@@ -344,20 +391,20 @@ function validateCreateSessionInput(value: unknown): CreateSessionInput {
 
 function validateHeader(value: unknown): Header {
   if (!isObject(value) || typeof value.name !== 'string' || typeof value.value !== 'string') {
-    throw new HttpError(400, 'Each header must contain string name and value fields')
+    throw new HTTPException(400, { message: 'Each header must contain string name and value fields' })
   }
 
   const name = value.name.trim()
 
   if (RESERVED_RESPONSE_HEADERS.has(name.toLowerCase())) {
-    throw new HttpError(400, `Header ${name} is managed by Webhooker`)
+    throw new HTTPException(400, { message: `Header ${name} is managed by Webhooker` })
   }
 
   try {
     validateHeaderName(name)
     validateHeaderValue(name, value.value)
   } catch {
-    throw new HttpError(400, `Invalid response header: ${name || '(empty)'}`)
+    throw new HTTPException(400, { message: `Invalid response header: ${name || '(empty)'}` })
   }
 
   return { name, value: value.value }
@@ -367,51 +414,17 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-async function readJson(request: IncomingMessage): Promise<unknown> {
-  const body = await readBody(request, MAX_API_BODY_BYTES)
-
-  if (!body) {
-    throw new HttpError(413, 'API request body is too large')
-  }
-
-  try {
-    return JSON.parse(body.toString('utf8')) as unknown
-  } catch {
-    throw new HttpError(400, 'Request body must be valid JSON')
-  }
-}
-
-async function readBody(request: IncomingMessage, limit: number): Promise<Buffer | null> {
-  const chunks: Array<Buffer> = []
-  let size = 0
-  let tooLarge = false
-
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
-    size += buffer.byteLength
-
-    if (size > limit) {
-      tooLarge = true
-      continue
-    }
-
-    chunks.push(buffer)
-  }
-
-  return tooLarge ? null : Buffer.concat(chunks, size)
-}
-
-function rawHeaders(request: IncomingMessage): Array<Header> {
+function rawHeaders(values: Array<string>): Array<Header> {
   const headers: Array<Header> = []
 
-  for (let index = 0; index < request.rawHeaders.length; index += 2) {
-    headers.push({ name: request.rawHeaders[index] ?? '', value: request.rawHeaders[index + 1] ?? '' })
+  for (let index = 0; index < values.length; index += 2) {
+    headers.push({ name: values[index] ?? '', value: values[index + 1] ?? '' })
   }
 
   return headers
 }
 
-function broadcast(clients: Map<string, Set<HeartbeatWebSocket>>, sessionId: string, event: SessionEvent): void {
+function broadcast(clients: Map<string, Set<SessionWebSocket>>, sessionId: string, event: SessionEvent): void {
   const message = JSON.stringify(event)
 
   for (const client of clients.get(sessionId) ?? []) {
@@ -421,34 +434,37 @@ function broadcast(clients: Map<string, Set<HeartbeatWebSocket>>, sessionId: str
   }
 }
 
-function registerWebSocket(
-  client: HeartbeatWebSocket,
-  sessionId: string,
-  clients: Map<string, Set<HeartbeatWebSocket>>,
-  log: Pick<Console, 'error'>,
-): void {
+function registerHeartbeat(client: HeartbeatWebSocket): void {
   client.isAlive = true
   client.on('pong', () => {
     client.isAlive = true
   })
-  client.on('error', (error) => {
-    log.error(error)
-  })
-  client.on('close', () => {
-    const sessionClients = clients.get(sessionId)
-    sessionClients?.delete(client)
+}
 
-    if (sessionClients?.size === 0) {
-      clients.delete(sessionId)
-    }
-  })
-
-  const sessionClients = clients.get(sessionId) ?? new Set<HeartbeatWebSocket>()
+function registerSessionClient(
+  client: SessionWebSocket,
+  sessionId: string,
+  clients: Map<string, Set<SessionWebSocket>>,
+): void {
+  const sessionClients = clients.get(sessionId) ?? new Set<SessionWebSocket>()
   sessionClients.add(client)
   clients.set(sessionId, sessionClients)
 }
 
-function closeSessionClients(clients: Map<string, Set<HeartbeatWebSocket>>, sessionId: string): void {
+function removeSessionClient(
+  client: SessionWebSocket,
+  sessionId: string,
+  clients: Map<string, Set<SessionWebSocket>>,
+): void {
+  const sessionClients = clients.get(sessionId)
+  sessionClients?.delete(client)
+
+  if (sessionClients?.size === 0) {
+    clients.delete(sessionId)
+  }
+}
+
+function closeSessionClients(clients: Map<string, Set<SessionWebSocket>>, sessionId: string): void {
   for (const client of clients.get(sessionId) ?? []) {
     client.close(1000, 'Session deleted')
   }
@@ -456,78 +472,25 @@ function closeSessionClients(clients: Map<string, Set<HeartbeatWebSocket>>, sess
   clients.delete(sessionId)
 }
 
-async function serveWeb(response: ServerResponse, method: string, pathname: string, webRoot: string): Promise<void> {
-  if (method !== 'GET' && method !== 'HEAD') {
-    throw new HttpError(404, 'Not found')
-  }
-
-  let relativePath: string
-
+async function validateStaticPath(context: Context<AppEnv>, next: () => Promise<void>): Promise<void> {
   try {
-    relativePath = decodeURIComponent(pathname).replace(/^\/+/, '')
+    decodeURIComponent(context.req.path)
   } catch {
-    throw new HttpError(400, 'Invalid URL path')
+    throw new HTTPException(400, { message: 'Invalid URL path' })
   }
 
-  if (pathname === '/' || pathname.startsWith('/s/')) {
-    relativePath = 'index.html'
-  }
-
-  const absoluteRoot = resolve(webRoot)
-  const absolutePath = resolve(absoluteRoot, relativePath)
-
-  if (absolutePath !== absoluteRoot && !absolutePath.startsWith(`${absoluteRoot}${sep}`)) {
-    throw new HttpError(404, 'Not found')
-  }
-
-  try {
-    const file = await stat(absolutePath)
-
-    if (!file.isFile()) {
-      throw new HttpError(404, 'Not found')
-    }
-  } catch (error) {
-    if (error instanceof HttpError) {
-      throw error
-    }
-
-    const isAppRoute = pathname === '/' || pathname.startsWith('/s/')
-    throw new HttpError(isAppRoute ? 503 : 404, isAppRoute ? 'Web app is not built' : 'Not found')
-  }
-
-  response.statusCode = 200
-  response.setHeader('Content-Type', MIME_TYPES[extname(absolutePath)] ?? 'application/octet-stream')
-
-  if (method === 'HEAD') {
-    response.end()
-    return
-  }
-
-  createReadStream(absolutePath).pipe(response)
+  await next()
 }
 
-function writeJson(response: ServerResponse, status: number, value: unknown): void {
-  response.statusCode = status
-  response.setHeader('Content-Type', 'application/json; charset=utf-8')
-  response.end(JSON.stringify(value))
+function genericNotFound(): never {
+  throw notFound('Not found')
 }
 
-function writeText(response: ServerResponse, status: number, value: string): void {
-  response.statusCode = status
-  response.setHeader('Content-Type', 'text/plain; charset=utf-8')
-  response.end(value)
+function notFound(message: string): HTTPException {
+  return new HTTPException(404, { message })
 }
 
-function writeEmpty(response: ServerResponse, status: number): void {
-  response.statusCode = status
-  response.end()
-}
-
-function getUrl(request: IncomingMessage): URL {
-  return new URL(request.url ?? '/', 'http://webhooker.local')
-}
-
-function delay(milliseconds: number, request: IncomingMessage): Promise<void> {
+function delay(milliseconds: number, request: HttpBindings['incoming']): Promise<void> {
   return new Promise((resolveDelay) => {
     const finish = (): void => {
       clearTimeout(timer)

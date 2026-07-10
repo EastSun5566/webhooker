@@ -1,5 +1,4 @@
-import { useId, useState } from 'react'
-import type { FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import type { Header, Session } from '@webhooker/contracts'
 import { createSession } from '../api.ts'
 import styles from '../App.module.css'

@@ -10,7 +10,7 @@
   translate: 0 -180%;
   padding: 0.65rem 0.85rem;
   border-radius: 0.5rem;
-  background: #171a1d;
+  background: var(--color-inverse);
   color: white;
 }
 
@@ -24,13 +24,13 @@
   gap: 1rem;
   min-block-size: 4.25rem;
   padding-inline: clamp(1rem, 4vw, 3rem);
-  border-block-end: 1px solid #d9ddda;
-  background: color-mix(in srgb, #f5f6f4 90%, transparent);
+  border-block-end: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-page) 90%, transparent);
 }
 
 .appHeader p {
   margin-inline-start: auto;
-  color: #5f6863;
+  color: var(--color-muted);
   font-size: 0.88rem;
 }
 
@@ -49,8 +49,8 @@
   inline-size: 2rem;
   block-size: 2rem;
   border-radius: 0.55rem;
-  background: #171a1d;
-  color: #82d4bb;
+  background: var(--color-action);
+  color: var(--color-brand-text);
 }
 
 .home {
@@ -80,14 +80,14 @@
 .lede {
   max-inline-size: 55ch;
   margin-block: 1rem 0;
-  color: #5f6863;
+  color: var(--color-muted);
   font-size: 1.1rem;
   line-height: 1.6;
 }
 
 .eyebrow {
   margin-block: 0 0.45rem;
-  color: #007c61;
+  color: var(--color-focus);
   font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.13em;
@@ -110,17 +110,17 @@
 .createForm input,
 .createForm textarea {
   inline-size: 100%;
-  border: 1px solid #9da7a1;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.65rem;
   padding: 0.8rem 0.9rem;
-  background: white;
-  color: #171a1d;
+  background: var(--color-control);
+  color: var(--color-text);
 }
 
 .createForm textarea {
   resize: vertical;
   min-block-size: 9rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.9rem;
   line-height: 1.5;
 }
@@ -151,7 +151,7 @@
 
 .hint {
   margin: 0;
-  color: #69736d;
+  color: var(--color-subtle);
   font-size: 0.78rem;
   font-weight: 450;
 }
@@ -159,14 +159,14 @@
 .error {
   min-block-size: 1.25rem;
   margin: 0;
-  color: #b42318;
+  color: var(--color-danger);
   font-weight: 650;
 }
 
 .statusMessage {
   min-block-size: 1.25rem;
   margin-block: -0.75rem 1rem;
-  color: #5f6863;
+  color: var(--color-muted);
   font-size: 0.82rem;
   font-weight: 650;
 }
@@ -188,14 +188,14 @@
 }
 
 .primaryButton {
-  border: 1px solid #171a1d;
-  background: #171a1d;
-  color: #f7faf8;
+  border: 1px solid var(--color-action);
+  background: var(--color-action);
+  color: var(--color-action-text);
 }
 
 .secondaryButton,
 .quietButton {
-  border: 1px solid #9da7a1;
+  border: 1px solid var(--color-button-border);
   background: transparent;
   color: inherit;
 }
@@ -207,9 +207,9 @@
 }
 
 .dangerButton {
-  border: 1px solid #d92d20;
+  border: 1px solid var(--color-danger-border);
   background: transparent;
-  color: #b42318;
+  color: var(--color-danger);
 }
 
 :where(.primaryButton, .secondaryButton, .dangerButton, .quietButton):disabled {
@@ -219,7 +219,7 @@
 
 .homeRecent {
   align-self: start;
-  border-inline-start: 1px solid #d9ddda;
+  border-inline-start: 1px solid var(--color-border);
   padding-inline-start: 1.5rem;
 }
 
@@ -243,7 +243,7 @@
   display: block;
   padding-block: 0.45rem;
   color: inherit;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
   overflow-wrap: anywhere;
 }
@@ -267,7 +267,7 @@
   display: flex;
   flex-direction: column;
   gap: 2rem;
-  border-inline-end: 1px solid #d9ddda;
+  border-inline-end: 1px solid var(--color-border);
   padding: 1.25rem;
 }
 
@@ -281,14 +281,14 @@
   border-radius: 0.45rem;
   padding: 0.55rem 0.65rem;
   color: inherit;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
   text-decoration: none;
 }
 
 .recentList .activeSession {
-  background: #dcefe8;
-  color: #0e493a;
+  background: var(--color-active);
+  color: var(--color-active-text);
 }
 
 .sessionContent {
@@ -300,7 +300,7 @@
   display: grid;
   gap: 1.1rem;
   margin-block-end: 1.5rem;
-  border-block-end: 1px solid #d9ddda;
+  border-block-end: 1px solid var(--color-border);
   padding-block-end: 1.5rem;
 }
 
@@ -329,7 +329,7 @@
   align-items: center;
   gap: 0.45rem;
   margin: 0;
-  color: #5f6863;
+  color: var(--color-muted);
   font-size: 0.78rem;
   font-weight: 700;
   text-transform: capitalize;
@@ -354,11 +354,11 @@
   min-inline-size: 0;
   flex: 1 1 auto;
   overflow-x: auto;
-  border: 1px solid #c7cec9;
+  border: 1px solid var(--color-code-border);
   border-radius: 0.6rem;
   padding: 0.75rem;
-  background: #ecefeb;
-  color: #26302b;
+  background: var(--color-code);
+  color: var(--color-code-text);
   white-space: nowrap;
   scrollbar-gutter: stable;
 }
@@ -379,7 +379,7 @@
 
 .responseSummary dt,
 .metadata dt {
-  color: #69736d;
+  color: var(--color-subtle);
   font-size: 0.72rem;
   font-weight: 750;
   text-transform: uppercase;
@@ -400,9 +400,10 @@
 .details,
 .emptyPanel {
   min-inline-size: 0;
-  border: 1px solid #d1d7d3;
+  border: 1px solid var(--color-panel-border);
   border-radius: 0.85rem;
-  background: #fbfcfa;
+  background: var(--color-panel);
+  color: var(--color-text);
 }
 
 .requestPanel {
@@ -412,7 +413,7 @@
 
 .panelHeading {
   padding: 1rem;
-  border-block-end: 1px solid #d9ddda;
+  border-block-end: 1px solid var(--color-border);
 }
 
 .panelHeading h2 {
@@ -420,7 +421,7 @@
 }
 
 .panelHeading span {
-  color: #69736d;
+  color: var(--color-static-subtle);
   font-variant-numeric: tabular-nums;
 }
 
@@ -433,7 +434,7 @@
 
 .requestList li {
   position: relative;
-  border-block-end: 1px solid #e1e5e2;
+  border-block-end: 1px solid var(--color-divider);
 }
 
 .requestList a {
@@ -453,12 +454,13 @@
 }
 
 .requestList time {
-  color: #69736d;
+  color: var(--color-subtle);
   font-variant-numeric: tabular-nums;
 }
 
 .requestList .activeRequest {
-  background: #dcefe8;
+  background: var(--color-active);
+  color: var(--color-active-request-text);
 }
 
 .iconButton {
@@ -471,7 +473,7 @@
   border: 0;
   border-radius: 0.35rem;
   background: transparent;
-  color: #69736d;
+  color: var(--color-static-subtle);
   cursor: pointer;
 }
 
@@ -502,7 +504,7 @@
 
 .emptyPanel p,
 .emptyMessage {
-  color: #69736d;
+  color: var(--color-subtle);
 }
 
 .emptyMessage {
@@ -510,7 +512,7 @@
 }
 
 .metadata {
-  border-block: 1px solid #e1e5e2;
+  border-block: 1px solid var(--color-divider);
   padding-block: 1rem;
 }
 
@@ -518,7 +520,7 @@
 .payload,
 .tableScroller td,
 .tableScroller th {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 
 .monospace {
@@ -538,7 +540,7 @@
 
 .tableScroller th,
 .tableScroller td {
-  border-block-end: 1px solid #e1e5e2;
+  border-block-end: 1px solid var(--color-divider);
   padding: 0.55rem;
   text-align: start;
   overflow-wrap: anywhere;
@@ -583,7 +585,7 @@
   }
 
   .homeRecent {
-    border-block-start: 1px solid #d9ddda;
+    border-block-start: 1px solid var(--color-border);
     border-inline-start: 0;
     padding-block-start: 1.5rem;
     padding-inline-start: 0;
@@ -606,75 +608,6 @@
   .urlRow .primaryButton,
   .detailsHeading .secondaryButton {
     inline-size: 100%;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .appHeader {
-    border-color: #32383c;
-    background: color-mix(in srgb, #111418 90%, transparent);
-  }
-
-  .appHeader p,
-  .lede,
-  .hint,
-  .emptyPanel p,
-  .emptyMessage,
-  .connection,
-  .requestList time,
-  .responseSummary dt,
-  .metadata dt,
-  .statusMessage {
-    color: #a9b3ad;
-  }
-
-  .brand span,
-  .primaryButton {
-    border-color: #82d4bb;
-    background: #82d4bb;
-    color: #10211c;
-  }
-
-  .createForm input,
-  .createForm textarea,
-  .requestPanel,
-  .details,
-  .emptyPanel {
-    border-color: #39413d;
-    background: #181c20;
-    color: #eff3f0;
-  }
-
-  .sidebar,
-  .sessionHeader,
-  .panelHeading,
-  .requestList li,
-  .metadata,
-  .tableScroller th,
-  .tableScroller td {
-    border-color: #32383c;
-  }
-
-  .recentList .activeSession,
-  .requestList .activeRequest {
-    background: #183b31;
-    color: #bcebdc;
-  }
-
-  .urlRow code {
-    border-color: #39413d;
-    background: #1b2023;
-    color: #dce5df;
-  }
-
-  .secondaryButton,
-  .quietButton {
-    border-color: #69736d;
-  }
-
-  .dangerButton,
-  .error {
-    color: #ff8a80;
   }
 }
 
