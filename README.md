@@ -44,8 +44,8 @@ docker run --rm --publish 127.0.0.1:5566:5566 webhooker
 ## Homebrew
 
 ```sh
-brew tap eastsun5566/webhooker
-brew install webhooker
+brew tap eastsun5566/webhooker && brew install webhooker
+
 brew services start webhooker
 ```
 
