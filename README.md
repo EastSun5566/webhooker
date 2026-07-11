@@ -19,7 +19,8 @@ The web app runs at <http://localhost:9527> and proxies requests to the server o
 Or run the build and start at <http://localhost:5566>:
 
 ```sh
-pnpm build && pnpm start
+pnpm build
+pnpm start
 ```
 
 Webhooker keeps up to 20 sessions and 50 requests per session; limits webhook bodies to 256 KiB, response bodies to 64 KiB, response headers to 20, and delays to 30 seconds.
@@ -44,7 +45,8 @@ docker run --rm --publish 127.0.0.1:5566:5566 webhooker
 ## Homebrew
 
 ```sh
-brew tap eastsun5566/webhooker && brew install webhooker
+brew tap eastsun5566/webhooker
+brew install webhooker
 
 brew services start webhooker
 ```
