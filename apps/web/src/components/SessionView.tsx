@@ -44,6 +44,11 @@ export function SessionView({
   const copyUrl = async (): Promise<void> => {
     setActionMessage('')
 
+    if (!navigator.clipboard) {
+      setActionMessage('Clipboard access is unavailable. Use HTTPS or localhost, or copy the URL manually.')
+      return
+    }
+
     try {
       await navigator.clipboard.writeText(webhookUrl)
       setActionMessage('Webhook URL copied.')

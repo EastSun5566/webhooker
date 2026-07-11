@@ -9,7 +9,7 @@ if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65_535) {
 const app = createWebhookerServer()
 const port = await app.listen(parsedPort)
 
-console.info(`Webhooker listening on http://0.0.0.0:${port}`)
+console.info(`Webhooker listening on http://localhost:${port}`)
 
 let closing = false
 
