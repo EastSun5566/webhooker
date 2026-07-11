@@ -26,6 +26,9 @@ jobs:
           node-version: 24.12.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - if: startsWith(github.ref, 'refs/tags/v')
+        name: Verify release version
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - run: pnpm check
       - run: pnpm build
       - run: docker build --tag webhooker:ci .
@@ -60,3 +63,49 @@ jobs:
           push: true
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.10.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.12.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Build release bundle
+        run: |
+          bundle="webhooker-$GITHUB_REF_NAME"
+          archive="$bundle.tar.gz"
+          mkdir -p "release/$bundle/web"
+          pnpm --filter @webhooker/server deploy --prod --legacy "release/$bundle/server"
+          cp -R apps/web/dist "release/$bundle/web/dist"
+          cp LICENSE README.md "release/$bundle/"
+
+          if find "release/$bundle/server/node_modules" -name '*.node' -print -quit | grep -q .; then
+            echo "Release bundle contains a platform-specific native dependency"
+            exit 1
+          fi
+
+          tar -C release -czf "release/$archive" "$bundle"
+          checksum=$(sha256sum "release/$archive" | cut -d ' ' -f1)
+          printf '%s  %s\n' "$checksum" "$archive" > "release/$archive.sha256"
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          archive="webhooker-$GITHUB_REF_NAME.tar.gz"
+          gh release create "$GITHUB_REF_NAME" \
+            "release/$archive" \
+            "release/$archive.sha256" \
+            --generate-notes \
+            --title "Webhooker $GITHUB_REF_NAME" \
+            --verify-tag
