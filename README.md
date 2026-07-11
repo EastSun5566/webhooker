@@ -16,9 +16,7 @@ pnpm dev
 
 The web app runs at <http://localhost:9527> and proxies requests to the server on port `5566`.
 
----
-
-Or run the build and start:
+Or run the build and start at <http://localhost:5566>:
 
 ```sh
 pnpm build && pnpm start
@@ -43,14 +41,6 @@ docker build --tag webhooker .
 docker run --rm --publish 127.0.0.1:5566:5566 webhooker
 ```
 
-## Release bundle
-
-Each [GitHub release](https://github.com/EastSun5566/webhooker/releases) includes a portable Node.js bundle and its SHA-256 checksum. Extract it and run:
-
-```sh
-HOST=127.0.0.1 PORT=5566 node webhooker-v0.2.0/server/dist/index.js
-```
-
 ## Homebrew
 
 ```sh
@@ -63,10 +53,4 @@ Open <http://localhost:5566>. The service listens only on localhost and writes l
 
 ```sh
 brew services stop webhooker
-```
-
-For access from other devices on the network, run it in the foreground:
-
-```sh
-HOST=0.0.0.0 PORT=5566 webhooker
 ```
