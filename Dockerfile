@@ -1,4 +1,4 @@
-FROM node:24.12-alpine AS base
+FROM node:24.12-slim AS base
 
 ENV PNPM_HOME=/pnpm
 ENV PATH=/pnpm/bin:$PATH
@@ -31,7 +31,7 @@ COPY packages/contracts/package.json ./packages/contracts/package.json
 
 RUN pnpm install --prod --frozen-lockfile --filter @webhooker/server...
 
-FROM node:24.12-alpine AS runtime
+FROM node:24.12-slim AS runtime
 
 LABEL org.opencontainers.image.title="webhooker"
 LABEL org.opencontainers.image.description="Minimal, self-hosted webhook inspection"
