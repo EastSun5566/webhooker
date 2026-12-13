@@ -2,8 +2,8 @@
 
 > A minimal webhook inspector
 
-Webhooker is a minimal TypeScript rewrite of
-[webhook-tester](https://github.com/tarampampam/webhook-tester)
+[![GHCR image version](https://ghcr-badge.egpl.dev/eastsun5566/webhooker/latest_tag?label=GHCR&color=blue&trim=major&ignore=latest,sha256*)](https://github.com/EastSun5566/webhooker/pkgs/container/webhooker)
+[![GHCR image size](https://ghcr-badge.egpl.dev/eastsun5566/webhooker/size?tag=latest&color=blue)](https://github.com/EastSun5566/webhooker/pkgs/container/webhooker)
 
 ## Quick start
 
@@ -56,3 +56,8 @@ Open <http://localhost:5566>. The service listens only on localhost and writes l
 ```sh
 brew services stop webhooker
 ```
+
+## Acknowledgments
+
+Webhooker is a minimal TypeScript rewrite of
+[webhook-tester](https://github.com/tarampampam/webhook-tester).
