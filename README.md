@@ -2,8 +2,8 @@
 
 > A minimal webhook inspector
 
-[![GHCR image version](https://ghcr-badge.egpl.dev/eastsun5566/webhooker/latest_tag?label=GHCR&color=blue&trim=major&ignore=latest,sha256*)](https://github.com/EastSun5566/webhooker/pkgs/container/webhooker)
-[![GHCR image size](https://ghcr-badge.egpl.dev/eastsun5566/webhooker/size?tag=latest&color=blue)](https://github.com/EastSun5566/webhooker/pkgs/container/webhooker)
+[![GHCR image version](https://ghcr-badge.egpl.dev/eastsun5566/webhooker/latest_tag)](https://github.com/EastSun5566/webhooker/pkgs/container/webhooker)
+[![GHCR image size](https://ghcr-badge.egpl.dev/eastsun5566/webhooker/size)](https://github.com/EastSun5566/webhooker/pkgs/container/webhooker)
 
 ## Quick start
 
